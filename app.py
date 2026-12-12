@@ -19,6 +19,8 @@ from analyzer import (
     generate_insights,
 )
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 st.set_page_config(
     page_title="Insight Search",
     layout="wide",
@@ -81,13 +83,31 @@ div[data-testid="stMetric"] {
 """, unsafe_allow_html=True)
 
 
+def find_db_path():
+    candidates = [
+        os.path.join(BASE_DIR, "instagram_data.db"),
+        "instagram_data.db",
+        os.path.join(BASE_DIR, "data", "instagram_data.db"),
+        os.path.join(BASE_DIR, "app", "instagram_data.db"),
+    ]
+    for path in candidates:
+        if os.path.exists(path) and os.path.getsize(path) > 0:
+            return path
+    return None
+
+
 @st.cache_data
 def load_default_db():
+    db_path = find_db_path()
+    if not db_path:
+        st.error("Файл instagram_data.db не найден в репозитории. Загрузите его на GitHub рядом с app.py.")
+        return pd.DataFrame()
     try:
-        conn = sqlite3.connect("instagram_data.db")
+        conn = sqlite3.connect(db_path)
         df = pd.read_sql("SELECT * FROM comments", conn)
         conn.close()
-        df["comment_date"] = pd.to_datetime(df["comment_date"], errors="coerce")
+        if "comment_date" in df.columns:
+            df["comment_date"] = pd.to_datetime(df["comment_date"], errors="coerce")
         return df
     except Exception as e:
         st.error(f"Ошибка загрузки стандартной БД: {e}")
@@ -185,18 +205,31 @@ def generate_pdf_report(filtered_df, query):
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
 
-    font_path = "C:\\Windows\\Fonts\\arial.ttf"
-    font_bold_path = "C:\\Windows\\Fonts\\arialbd.ttf"
+    font_path, font_bold_path = None, None
+    for fp, fbp in [
+        ("C:\\Windows\\Fonts\\arial.ttf", "C:\\Windows\\Fonts\\arialbd.ttf"),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+    ]:
+        if os.path.exists(fp):
+            font_path, font_bold_path = fp, fbp
+            break
 
-    if os.path.exists(font_path):
+    if font_path:
         pdf.add_font("CustomFont", "", font_path, uni=True)
-        if os.path.exists(font_bold_path):
+        if font_bold_path and os.path.exists(font_bold_path):
             pdf.add_font("CustomFont", "B", font_bold_path, uni=True)
+            has_bold = True
+        else:
+            has_bold = False
         font_name = "CustomFont"
     else:
         font_name = "helvetica"
+        has_bold = True
 
-    pdf.set_font(font_name, "B", 20)
+    def set_b(size):
+        pdf.set_font(font_name, "B" if has_bold else "", size)
+
+    set_b(20)
     pdf.cell(0, 15, "Insight Search", ln=True, align="C")
     pdf.set_font(font_name, "", 12)
     pdf.cell(0, 8, "Отчёт по анализу комментариев", ln=True, align="C")
@@ -206,7 +239,7 @@ def generate_pdf_report(filtered_df, query):
     pdf.cell(0, 6, f"Запрос: {query}", ln=True, align="C")
     pdf.ln(10)
 
-    pdf.set_font(font_name, "B", 14)
+    set_b(14)
     pdf.cell(0, 10, "1. Общая статистика", ln=True)
     pdf.set_font(font_name, "", 11)
 
@@ -226,7 +259,7 @@ def generate_pdf_report(filtered_df, query):
     pdf.cell(0, 8, f"Средний приоритет: {avg_priority}", ln=True)
     pdf.ln(5)
 
-    pdf.set_font(font_name, "B", 14)
+    set_b(14)
     pdf.cell(0, 10, "2. Графики", ln=True)
     pdf.ln(2)
 
@@ -263,7 +296,7 @@ def generate_pdf_report(filtered_df, query):
         pass
 
     pdf.add_page()
-    pdf.set_font(font_name, "B", 14)
+    set_b(14)
     pdf.cell(0, 10, "3. Список комментариев", ln=True)
     pdf.ln(2)
 
@@ -271,7 +304,7 @@ def generate_pdf_report(filtered_df, query):
     row_h = 6
 
     def draw_header():
-        pdf.set_font(font_name, "B", 8)
+        set_b(8)
         pdf.cell(col_w["num"], 7, "#", border=1)
         pdf.cell(col_w["text"], 7, "Комментарий", border=1)
         pdf.cell(col_w["author"], 7, "Автор", border=1)
@@ -345,8 +378,8 @@ with st.sidebar:
     st.divider()
 
     st.markdown("### 📦 Или стандартный")
-    use_default = st.checkbox("Использовать стандартный датасет (Instagram-МВД, 7000)",
-                               value=(uploaded_file is None))
+    use_default = st.checkbox("Использовать стандартный датасет (3073 комментария)",
+                              value=(uploaded_file is None))
 
     st.divider()
     st.markdown("### О приложении")
@@ -371,6 +404,8 @@ if uploaded_file is not None:
     """, unsafe_allow_html=True)
 elif use_default:
     comments_all = load_default_db()
+    if comments_all.empty:
+        st.stop()
     st.sidebar.success(f"✅ Загружено: {len(comments_all)} комментариев")
 else:
     st.info("👈 Загрузите файл или включите стандартный датасет в левом меню.")
