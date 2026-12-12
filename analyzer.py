@@ -8,16 +8,26 @@ morph = pymorphy3.MorphAnalyzer()
 SENT_MODEL = "blanchefort/rubert-base-cased-sentiment"
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
-try:
-    tokenizer = AutoTokenizer.from_pretrained(SENT_MODEL)
-    model = AutoModelForSequenceClassification.from_pretrained(SENT_MODEL).eval().to(device)
-    ID2RU = {0: "Нейтрально", 1: "Позитив", 2: "Негатив"}
-    MODEL_READY = True
-    print(f"✅ Модель загружена на {device}")
-except Exception as e:
-    print(f"⚠️ Модель не загрузилась: {e}")
-    MODEL_READY = False
-    ID2RU = {}
+tokenizer = None
+model = None
+ID2RU = {0: "Нейтрально", 1: "Позитив", 2: "Негатив"}
+MODEL_READY = None
+
+
+def _load_model():
+    global tokenizer, model, MODEL_READY
+    if MODEL_READY is not None:
+        return MODEL_READY
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(SENT_MODEL)
+        model = AutoModelForSequenceClassification.from_pretrained(SENT_MODEL).eval().to(device)
+        MODEL_READY = True
+        print(f"✅ Модель загружена на {device}")
+    except Exception as e:
+        print(f"⚠️ Модель не загрузилась: {e}")
+        MODEL_READY = False
+    return MODEL_READY
+
 
 BAD_TRIGGERS = [
     "ужас", "плохо", "кошмар", "обман", "отстой", "позор", "бесит",
@@ -78,7 +88,7 @@ def get_lemmas(text):
 
 @torch.no_grad()
 def analyze_sentiment(texts):
-    if not MODEL_READY:
+    if not _load_model():
         return ["Нейтрально"] * len(texts)
 
     texts = [str(t)[:512] for t in texts]
